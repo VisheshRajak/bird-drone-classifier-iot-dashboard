@@ -1,0 +1,33 @@
+definition_version: 2
+entities:
+  aerial_sentinel:
+    type: streamlit
+    identifier: AERIAL_SENTINEL
+    query_warehouse: REPLACE_WITH_QUERY_WAREHOUSE
+    compute_pool: REPLACE_WITH_COMPUTE_POOL
+    runtime_name: SYSTEM$ST_CONTAINER_RUNTIME_PY3_11
+    main_file: app.py
+    external_access_integrations:
+      - REPLACE_WITH_PACKAGE_ACCESS_EAI
+    artifacts:
+      - app.py
+      - requirements.txt
+      - .streamlit/config.toml
+      - configs/sensor_alert_rules.json
+      - src/bird_drone/__init__.py
+      - src/bird_drone/alerts.py
+      - src/bird_drone/data.py
+      - src/bird_drone/devices/__init__.py
+      - src/bird_drone/devices/camera.py
+      - src/bird_drone/devices/mqtt.py
+      - src/bird_drone/event_store.py
+      - src/bird_drone/inference.py
+      - src/bird_drone/metrics.py
+      - src/bird_drone/models.py
+      - src/bird_drone/reporting.py
+      - src/bird_drone/training.py
+      - artifacts/classification/selected_model.json
+      - artifacts/classification/model_comparison.csv
+      - artifacts/classification/gpu_run/resnet50/best.pt
+      - artifacts/yolo/bird_drone/evaluation_metrics.json
+      - artifacts/yolo/bird_drone/weights/best.pt

@@ -1,0 +1,46 @@
+{
+  "model": "yolov8n.pt",
+  "weights": "artifacts\\yolo\\bird_drone\\weights\\best.pt",
+  "ultralytics_version": "8.3.0",
+  "image_size": 512,
+  "epochs_requested": 20,
+  "epochs_completed": 20,
+  "patience": 5,
+  "validation": {
+    "overall": {
+      "metrics/precision(B)": 0.7981128796653638,
+      "metrics/recall(B)": 0.7845653527072469,
+      "metrics/mAP50(B)": 0.812639673523156,
+      "metrics/mAP50-95(B)": 0.5231369106787563,
+      "fitness": 0.5520871869631963
+    },
+    "per_class": {}
+  },
+  "test": {
+    "overall": {
+      "metrics/precision(B)": 0.826340574766767,
+      "metrics/recall(B)": 0.813382768361582,
+      "metrics/mAP50(B)": 0.8341475394466528,
+      "metrics/mAP50-95(B)": 0.5410688778243684,
+      "fitness": 0.5703767439865969
+    },
+    "per_class": {
+      "Bird": {
+        "images": 121,
+        "instances": 177,
+        "precision": 0.778,
+        "recall": 0.689,
+        "mAP50": 0.736,
+        "mAP50-95": 0.444
+      },
+      "drone": {
+        "images": 94,
+        "instances": 96,
+        "precision": 0.874,
+        "recall": 0.938,
+        "mAP50": 0.933,
+        "mAP50-95": 0.638
+      }
+    }
+  }
+}

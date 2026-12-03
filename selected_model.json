@@ -1,0 +1,31 @@
+{
+  "selected_model": "resnet50",
+  "selection_metric": "validation macro F1",
+  "validation_comparison": "artifacts/classification/model_comparison.csv",
+  "checkpoint": "artifacts/classification/gpu_run/resnet50/best.pt",
+  "best_epoch": 6,
+  "test_split_evaluated_once": true,
+  "test_report": "artifacts/classification/gpu_run/resnet50/evaluation_test.json",
+  "validation_metrics": {
+    "accuracy": 0.995475113122172,
+    "precision_macro": 0.9955947136563876,
+    "recall_macro": 0.9953917050691244,
+    "f1_macro": 0.9954727958046542
+  },
+  "test_metrics": {
+    "image_count": 215,
+    "accuracy": 0.986046511627907,
+    "accuracy_confidence_interval_95_wilson": [0.9597851639978122, 0.995243496001018],
+    "precision_macro": 0.9864269346025031,
+    "recall_macro": 0.985229470722701,
+    "f1_macro": 0.9858057701194956
+  },
+  "training_runtime": {
+    "device": "NVIDIA GeForce RTX 3050 6GB Laptop GPU",
+    "pytorch": "2.10.0+cu130",
+    "cuda": "13.0",
+    "mixed_precision": true,
+    "hosted_cloud_gpu_used": false,
+    "cloud_reproduction_notebook": "notebooks/colab_gpu_training.ipynb"
+  }
+}
