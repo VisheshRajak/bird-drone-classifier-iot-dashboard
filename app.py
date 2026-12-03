@@ -97,6 +97,8 @@ def classifier_path() -> Path | None:
         return path.resolve() if path.is_file() else None
 
     selected = read_json(ROOT / "artifacts" / "classification" / "selected_model.json")
+    if not selected:
+        selected = read_json(ROOT / "selected_model.json")
     candidate_value = selected.get("checkpoint")
     if candidate_value:
         candidate = Path(str(candidate_value))
@@ -105,14 +107,19 @@ def classifier_path() -> Path | None:
         if candidate.is_file():
             return candidate.resolve()
 
-    comparison = ROOT / "artifacts" / "classification" / "model_comparison.csv"
-    if comparison.is_file():
+    comparisons = (
+        ROOT / "artifacts" / "classification" / "model_comparison.csv",
+        ROOT / "model_comparison.csv",
+    )
+    for comparison in comparisons:
+        if not comparison.is_file():
+            continue
         try:
             import pandas as pd
 
             rows = pd.read_csv(comparison)
             if not rows.empty:
-                candidate = Path(str(rows.iloc[0]["checkpoint"]))
+                candidate = Path(str(rows.iloc[0]["checkpoint"]).replace("\\", "/"))
                 if not candidate.is_absolute():
                     candidate = ROOT / candidate
                 if candidate.is_file():
@@ -122,6 +129,17 @@ def classifier_path() -> Path | None:
 
     baseline = ROOT / "artifacts" / "classification" / "custom_cnn" / "best.pt"
     return baseline.resolve() if baseline.is_file() else None
+
+
+def detector_path() -> Path | None:
+    candidates = (
+        ROOT / "artifacts" / "yolo" / "bird_drone" / "weights" / "best.pt",
+        ROOT / "best.pt",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate.resolve()
+    return None
 
 
 @st.cache_resource(show_spinner="Loading classifier…")
@@ -166,6 +184,8 @@ def append_alert(event: dict, cooldown_seconds: float = 30.0) -> None:
 
 def model_summary() -> tuple[dict, dict, str]:
     selected = read_json(ROOT / "artifacts" / "classification" / "selected_model.json")
+    if not selected:
+        selected = read_json(ROOT / "selected_model.json")
     model_name = str(selected.get("selected_model", "Classifier")).replace("_", " ").title()
     test = selected.get("test_metrics", {})
     if not test and selected.get("test_report"):
@@ -173,6 +193,8 @@ def model_summary() -> tuple[dict, dict, str]:
         report = read_json(report_path)
         test = report.get("metrics", report.get("test_metrics", {}))
     detector_report = read_json(ROOT / "artifacts" / "yolo" / "bird_drone" / "evaluation_metrics.json")
+    if not detector_report:
+        detector_report = read_json(ROOT / "evaluation_metrics.json")
     detector_test = detector_report.get("test", {})
     if "overall" in detector_test:
         detector_test = detector_test["overall"]
@@ -195,6 +217,79 @@ def show_alert_list(events: list[dict], limit: int = 8) -> None:
         st.divider()
 
 
+def run_detector_inference(
+    image: Image.Image,
+    source: str,
+    detector_threshold: float,
+) -> tuple[int, float] | None:
+    checkpoint = detector_path()
+    if checkpoint is None:
+        st.error("No YOLO detector weights were found in this deployment.")
+        return None
+    try:
+        detector = cached_detector(str(checkpoint), checkpoint.stat().st_mtime_ns)
+        started = time.perf_counter()
+        detections = detector.predict(image, conf=detector_threshold, verbose=False)[0]
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        rendered = detections.plot()
+        st.image(rendered[:, :, ::-1].copy(), caption="YOLOv8 detections", use_container_width=True)
+        boxes = detections.boxes
+        count = len(boxes) if boxes is not None else 0
+        st.metric("Detected objects", count)
+        rows = []
+        if boxes is not None and count:
+            names = detections.names
+            for box in boxes[:50]:
+                class_id = int(box.cls.item())
+                class_name = str(names.get(class_id, class_id))
+                score = float(box.conf.item())
+                rows.append(
+                    {
+                        "object": class_name,
+                        "score": score,
+                        "x1": float(box.xyxy[0][0].item()),
+                        "y1": float(box.xyxy[0][1].item()),
+                        "x2": float(box.xyxy[0][2].item()),
+                        "y2": float(box.xyxy[0][3].item()),
+                    }
+                )
+                if class_name.casefold() == "drone":
+                    append_alert(
+                        {
+                            "created_at": utc_now(),
+                            "severity": "warning",
+                            "category": "detection",
+                            "source": source,
+                            "label": "drone",
+                            "score": score,
+                            "message": f"YOLO detected a drone-like object ({score:.1%} model score); human review recommended.",
+                        }
+                    )
+        if rows:
+            import pandas as pd
+
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        return count, elapsed_ms
+    except ImportError:
+        st.info("Install the optional YOLO dependency with `python -m pip install -r requirements-yolo.txt`.")
+    except Exception as error:
+        st.error(f"YOLO detection could not run: {error}")
+    return None
+
+
+def record_detector_summary(result: tuple[int, float] | None, source: str) -> None:
+    if result is None:
+        return
+    count, elapsed_ms = result
+    st.session_state.last_prediction = {
+        "label": "YOLO detector",
+        "detail": f"{count} object{'s' if count != 1 else ''} detected",
+        "source": source,
+        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "elapsed_ms": elapsed_ms,
+    }
+
+
 def run_image_inference(
     image: Image.Image,
     source: str,
@@ -204,7 +299,8 @@ def run_image_inference(
 ) -> None:
     checkpoint = classifier_path()
     if checkpoint is None:
-        st.error("Classifier weights are missing. Restore the included artifacts or train a model using the README.")
+        st.warning("Classifier weights are not bundled with this deployment; running the available YOLO detector instead.")
+        record_detector_summary(run_detector_inference(image, source, detector_threshold), source)
         return
     try:
         model, metadata, transform, device = cached_classifier(
@@ -213,7 +309,8 @@ def run_image_inference(
         started = time.perf_counter()
         scores = predict_image(model, metadata, transform, device, image)
     except Exception as error:
-        st.error(f"Classifier could not run: {error}")
+        st.warning(f"Classifier could not run ({error}); trying the YOLO detector instead.")
+        record_detector_summary(run_detector_inference(image, source, detector_threshold), source)
         return
     elapsed_ms = (time.perf_counter() - started) * 1000
     predicted = max(scores, key=scores.get)
@@ -258,54 +355,7 @@ def run_image_inference(
 
     if not run_detector:
         return
-    detector_path = ROOT / "artifacts" / "yolo" / "bird_drone" / "weights" / "best.pt"
-    if not detector_path.is_file():
-        st.info("YOLO weights were not found; classification is still available.")
-        return
-    try:
-        detector = cached_detector(str(detector_path), detector_path.stat().st_mtime_ns)
-        detections = detector.predict(image, conf=detector_threshold, verbose=False)[0]
-        rendered = detections.plot()
-        st.image(rendered[:, :, ::-1].copy(), caption="YOLOv8 detections", use_container_width=True)
-        boxes = detections.boxes
-        count = len(boxes) if boxes is not None else 0
-        st.metric("Detected objects", count)
-        if boxes is not None and count:
-            names = detections.names
-            rows = []
-            for box in boxes[:50]:
-                class_id = int(box.cls.item())
-                class_name = str(names.get(class_id, class_id))
-                score = float(box.conf.item())
-                rows.append(
-                    {
-                        "object": class_name,
-                        "score": score,
-                        "x1": float(box.xyxy[0][0].item()),
-                        "y1": float(box.xyxy[0][1].item()),
-                        "x2": float(box.xyxy[0][2].item()),
-                        "y2": float(box.xyxy[0][3].item()),
-                    }
-                )
-                if class_name.casefold() == "drone":
-                    append_alert(
-                        {
-                            "created_at": utc_now(),
-                            "severity": "warning",
-                            "category": "detection",
-                            "source": source,
-                            "label": "drone",
-                            "score": score,
-                            "message": f"YOLO detected a drone-like object ({score:.1%} model score); human review recommended.",
-                        }
-                    )
-            import pandas as pd
-
-            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
-    except ImportError:
-        st.info("Install the optional YOLO dependency with `python -m pip install -r requirements-yolo.txt`.")
-    except Exception as error:
-        st.error(f"YOLO detection could not run: {error}")
+    run_detector_inference(image, source, detector_threshold)
 
 
 with st.sidebar:
@@ -315,8 +365,8 @@ with st.sidebar:
         st.success(f"Classifier ready · {selected_checkpoint.parent.name}")
     else:
         st.error("Classifier checkpoint missing")
-    detector_weights = ROOT / "artifacts" / "yolo" / "bird_drone" / "weights" / "best.pt"
-    st.caption("YOLO detector weights ready" if detector_weights.is_file() else "YOLO detector weights unavailable")
+    detector_weights = detector_path()
+    st.caption("YOLO detector weights ready" if detector_weights else "YOLO detector weights unavailable")
     alert_threshold = st.slider(
         "Alert score threshold",
         min_value=0.50,
@@ -381,7 +431,10 @@ if page == "Overview":
     if latest:
         st.subheader("Latest image output")
         cols = st.columns(4)
-        cols[0].metric("Prediction", latest["label"], f"{latest['score']:.1%} model score")
+        prediction_detail = latest.get("detail")
+        if prediction_detail is None:
+            prediction_detail = f"{latest['score']:.1%} model score"
+        cols[0].metric("Prediction", latest["label"], prediction_detail)
         cols[1].metric("Source", latest["source"])
         cols[2].metric("Inference", f"{latest['elapsed_ms']:.0f} ms")
         cols[3].metric("Captured", latest["at"])
