@@ -361,11 +361,13 @@ def run_image_inference(
 with st.sidebar:
     st.markdown("### System status")
     selected_checkpoint = classifier_path()
+    detector_weights = detector_path()
     if selected_checkpoint:
         st.success(f"Classifier ready · {selected_checkpoint.parent.name}")
+    elif detector_weights:
+        st.warning("Classifier checkpoint missing · YOLO detection is available")
     else:
-        st.error("Classifier checkpoint missing")
-    detector_weights = detector_path()
+        st.error("No vision model weights found")
     st.caption("YOLO detector weights ready" if detector_weights else "YOLO detector weights unavailable")
     alert_threshold = st.slider(
         "Alert score threshold",
@@ -407,12 +409,15 @@ with st.sidebar:
 
 
 test_metrics, detector_metrics, model_name = model_summary()
+if not classifier_path() and detector_path():
+    model_name = "YOLO detector fallback"
 latest = st.session_state.last_prediction
 mqtt_subscriber: MqttTelemetrySubscriber | None = st.session_state.mqtt_subscriber
 camera_stream: CameraStream | None = st.session_state.camera_stream
 alert_count = sum(event.get("severity") in {"critical", "warning"} for event in st.session_state.alerts)
 status_cols = st.columns(4)
-status_cols[0].metric("Classifier", "Ready" if selected_checkpoint else "Missing", model_name)
+vision_status = "Classifier ready" if selected_checkpoint else "YOLO detector ready" if detector_path() else "Missing"
+status_cols[0].metric("Vision model", vision_status, model_name)
 status_cols[1].metric("Camera", "Connected" if st.session_state.camera_active else "Idle")
 status_cols[2].metric("Sensor broker", "Connected" if mqtt_subscriber and mqtt_subscriber.connected else "Offline")
 status_cols[3].metric("Recent alerts", alert_count)
@@ -422,6 +427,8 @@ st.write("")
 if page == "Overview":
     accuracy = test_metrics.get("accuracy")
     macro_f1 = test_metrics.get("f1_macro", test_metrics.get("macro_f1"))
+    if not classifier_path():
+        accuracy = macro_f1 = None
     metric_cols = st.columns(4)
     metric_cols[0].metric("Classifier test accuracy", f"{accuracy:.1%}" if isinstance(accuracy, (int, float)) else "—")
     metric_cols[1].metric("Classifier test macro F1", f"{macro_f1:.3f}" if isinstance(macro_f1, (int, float)) else "—")
