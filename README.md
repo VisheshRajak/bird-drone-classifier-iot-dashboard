@@ -1,10 +1,10 @@
 # Aerial Sentinel — Streamlit Community Cloud
 
-Public Streamlit dashboard for bird/drone image classification, YOLO object detection, camera input, MQTT telemetry, and operator alerts.
+Public Streamlit dashboard for bird/drone object detection, camera input, MQTT telemetry, and operator alerts. It also shows classifier scores when a separate classifier checkpoint is available.
 
 ## Contents and visibility
 
-This deployment bundle includes the application source and the selected ResNet50 and YOLO checkpoints. Raw datasets and training runs are excluded. Streamlit Community Cloud needs this source repository on GitHub; this deployment is intended to use a public repository and public app URL.
+This deployment bundle includes the application source, a YOLO checkpoint (`best.pt`), and evaluation reports. It currently does not include the separate classifier checkpoint referenced by `selected_model.json`; the dashboard detects this and runs YOLO so image and camera analysis still return detections and alerts. Raw datasets and training runs are excluded. Streamlit Community Cloud needs this source repository on GitHub; this deployment is intended to use a public repository and public app URL.
 
 See [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for detailed GitHub and Streamlit Community Cloud steps, plus the optional Streamlit-in-Snowflake path. `snowflake.yml.example` is a configuration template that must be edited for the Snowflake account. The app does not yet persist events into Snowflake.
 
