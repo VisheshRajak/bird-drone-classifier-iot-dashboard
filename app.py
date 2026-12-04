@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -78,6 +79,53 @@ def init_session_state() -> None:
 
 
 init_session_state()
+
+
+def mqtt_config_from_secrets() -> tuple[dict[str, object] | None, str | None]:
+    """Read optional MQTT settings from Streamlit's server-side secrets store."""
+    try:
+        config = st.secrets.get("mqtt")
+    except Exception:
+        config = None
+    if config is None:
+        return None, None
+    if not isinstance(config, Mapping):
+        return None, "The [mqtt] Streamlit secrets value must be a TOML table."
+
+    host = str(config.get("host", "")).strip()
+    if not host:
+        return None, None
+    try:
+        port = int(config.get("port", 8883))
+    except (TypeError, ValueError):
+        return None, "The [mqtt] port in Streamlit secrets must be an integer."
+    if not 1 <= port <= 65535:
+        return None, "The [mqtt] port in Streamlit secrets must be between 1 and 65535."
+
+    topic = str(config.get("topic", "aerial/+/telemetry")).strip()
+    if not topic:
+        return None, "The [mqtt] topic in Streamlit secrets cannot be empty."
+    return {
+        "host": host,
+        "port": port,
+        "topic": topic,
+        "username": str(config.get("username", "")),
+        "password": str(config.get("password", "")),
+        "use_tls": bool(config.get("tls", True)),
+    }, None
+
+
+def connect_mqtt_from_config(config: Mapping[str, object]) -> MqttTelemetrySubscriber:
+    subscriber = MqttTelemetrySubscriber()
+    subscriber.connect(
+        str(config["host"]),
+        int(config["port"]),
+        str(config["topic"]),
+        str(config.get("username", "")),
+        str(config.get("password", "")),
+        bool(config.get("use_tls", True)),
+    )
+    return subscriber
 
 
 def read_json(path: Path) -> dict:
@@ -217,6 +265,23 @@ def show_alert_list(events: list[dict], limit: int = 8) -> None:
         st.divider()
 
 
+def show_latest_sensor_reading() -> None:
+    latest_sensor = st.session_state.last_sensor_payload
+    if not latest_sensor:
+        return
+    st.caption(f"Latest message · {latest_sensor['topic']} · {latest_sensor['received_at']}")
+    values = st.session_state.latest_sensor_values
+    numeric_values = list(values.items())[:6]
+    if numeric_values:
+        metric_cols = st.columns(min(len(numeric_values), 6))
+        for col, (key, value) in zip(metric_cols, numeric_values):
+            col.metric(key, f"{value:g}")
+    else:
+        st.caption("No numeric sensor readings were present in the latest message.")
+    with st.expander("Full latest payload"):
+        st.json(latest_sensor["payload"])
+
+
 def run_detector_inference(
     image: Image.Image,
     source: str,
@@ -270,8 +335,13 @@ def run_detector_inference(
 
             st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
         return count, elapsed_ms
-    except ImportError:
-        st.info("Install the optional YOLO dependency with `python -m pip install -r requirements-yolo.txt`.")
+    except ImportError as error:
+        st.error(
+            "YOLO weights are present, but Ultralytics could not be imported. "
+            f"Import error: {type(error).__name__}: {error}. "
+            "Ultralytics is already listed in requirements.txt; check the app logs and "
+            "reboot the app after dependency installation."
+        )
     except Exception as error:
         st.error(f"YOLO detection could not run: {error}")
     return None
@@ -368,7 +438,11 @@ with st.sidebar:
         st.warning("Classifier checkpoint missing · YOLO detection is available")
     else:
         st.error("No vision model weights found")
-    st.caption("YOLO detector weights ready" if detector_weights else "YOLO detector weights unavailable")
+    st.caption(
+        "YOLO detector weights ready · import checked on first detection"
+        if detector_weights
+        else "YOLO detector weights unavailable"
+    )
     alert_threshold = st.slider(
         "Alert score threshold",
         min_value=0.50,
@@ -404,6 +478,10 @@ with st.sidebar:
         ["Overview", "Analyze image", "Live camera", "Sensors & IoT", "Alerts"],
         label_visibility="collapsed",
     )
+    if page != "Live camera" and st.session_state.camera_stream is not None:
+        st.session_state.camera_stream.disconnect()
+        st.session_state.camera_stream = None
+        st.session_state.camera_active = False
     st.divider()
     st.caption("Research prototype · Keep an operator in the loop.")
 
@@ -476,6 +554,7 @@ if page == "Overview":
 elif page == "Analyze image":
     st.subheader("Analyze an image")
     st.write("Upload a JPG or PNG from any device. For continuous camera frames, use Live camera.")
+    st.caption("Uploaded images are sent to this app's host for inference. Do not upload private or sensitive images.")
     upload = st.file_uploader("Choose an aerial image", type=["jpg", "jpeg", "png"])
     use_detector = st.checkbox("Also run YOLO object detection", value=True, help="Detection is slower and runs on the dashboard host.")
     if upload is not None:
@@ -492,6 +571,7 @@ elif page == "Live camera":
     mode = st.radio("Camera connection", ["Browser camera snapshot", "USB / RTSP / HTTP stream"], horizontal=True)
     if mode == "Browser camera snapshot":
         st.write("Uses a camera available to this browser. Each capture is analyzed when submitted.")
+        st.caption("After capture, the image is sent to this app's host for inference. Avoid capturing private content.")
         capture = st.camera_input("Capture an image")
         if capture is not None:
             image = ImageOps.exif_transpose(Image.open(capture)).convert("RGB")
@@ -542,6 +622,9 @@ elif page == "Live camera":
 elif page == "Sensors & IoT":
     st.subheader("Sensor and device telemetry")
     st.write("Connect any device or gateway that publishes JSON telemetry over MQTT. Device-specific protocols can be bridged into this adapter.")
+    secret_mqtt, secret_mqtt_error = mqtt_config_from_secrets()
+    if secret_mqtt_error:
+        st.error(secret_mqtt_error)
     subscriber: MqttTelemetrySubscriber | None = st.session_state.mqtt_subscriber
     if subscriber:
         if subscriber.connected:
@@ -554,7 +637,16 @@ elif page == "Sensors & IoT":
             subscriber.disconnect()
             st.session_state.mqtt_subscriber = None
             st.rerun()
+    elif secret_mqtt:
+        st.caption("Broker settings are kept in Streamlit Secrets and are used on the server.")
+        if st.button("Connect using saved MQTT settings", type="primary"):
+            try:
+                st.session_state.mqtt_subscriber = connect_mqtt_from_config(secret_mqtt)
+                st.success("Connection requested. Broker status will update when it responds.")
+            except Exception as error:
+                st.error(f"Could not connect to the configured broker: {error}")
     else:
+        st.caption("For a public deployment, configure the broker under Streamlit app Secrets instead of entering credentials here.")
         with st.form("mqtt_connection"):
             broker_col, port_col = st.columns([3, 1])
             host = broker_col.text_input("Broker host", placeholder="broker.example.net")
@@ -609,17 +701,7 @@ elif page == "Sensors & IoT":
                 st.session_state.latest_sensor_values = flatten_numeric_values(payload)
                 for event in sensor_alerts(payload, sensor_rules, message["topic"], message["received_at"]):
                     append_alert(event)
-            latest_sensor = st.session_state.last_sensor_payload
-            if latest_sensor:
-                st.caption(f"Latest message · {latest_sensor['topic']} · {latest_sensor['received_at']}")
-                values = st.session_state.latest_sensor_values
-                numeric_values = list(values.items())[:6]
-                if numeric_values:
-                    metric_cols = st.columns(min(len(numeric_values), 6))
-                    for col, (key, value) in zip(metric_cols, numeric_values):
-                        col.metric(key, f"{value:g}")
-                with st.expander("Full latest payload"):
-                    st.json(latest_sensor["payload"])
+        show_latest_sensor_reading()
 
     telemetry_panel()
 
@@ -640,6 +722,7 @@ elif page == "Sensors & IoT":
         for event in sensor_alerts(payload, sensor_rules, "demo/aerial/telemetry", now):
             append_alert(event)
         st.success("Simulated message processed. Review the sensor cards and alert feed.")
+        show_latest_sensor_reading()
 
 
 elif page == "Alerts":
@@ -656,4 +739,5 @@ elif page == "Alerts":
             file_name="aerial_sentinel_alerts.csv",
             mime="text/csv",
         )
+
 

@@ -85,6 +85,22 @@ git push
    - **Live camera:** browser snapshots use a camera available to that visitor's browser and require the visitor to allow camera access. A USB camera attached to your PC is not visible to the hosted server. A network camera must be reachable from the cloud host.
 8. A public repository normally produces a public app. Uploaded images are sent to the hosting server for inference; tell app users not to upload sensitive images. MQTT needs an internet-reachable broker with suitable TLS and network configuration.
 
+### Configure a real MQTT broker securely
+
+For the public deployment, add credentials through **Manage app → Settings → Secrets**, not GitHub. Use this TOML table with values from your broker provider:
+
+```toml
+[mqtt]
+host = "mqtt.example.net"
+port = 8883
+topic = "aerial/+/telemetry"
+username = "your-device-user"
+password = "your-broker-password"
+tls = true
+```
+
+Then open **Sensors & IoT** and click **Connect using saved MQTT settings**. Confirm the broker allows connections from Streamlit Community Cloud. For local development, `.streamlit/secrets.toml` is Git-ignored. The simulator demonstrates alert behavior without connecting to real hardware.
+
 ## 3. Optional: deploy as Streamlit in Snowflake
 
 The Snowflake link opens your account. Use **Snowsight → Projects → Streamlit** or Snowflake CLI for this separate hosting route. Snowflake hosting does not make this a Snowflake telemetry database integration: the app still writes alert history to local SQLite. Snowflake app visibility is controlled by Snowflake roles, rather than by an anonymous public `streamlit.app` URL.
@@ -117,3 +133,4 @@ If the account cannot allow `download.pytorch.org` or the CPU PyTorch/YOLO packa
 - Images and IoT alerts appear in the dashboard.
 - Alerts go into a local SQLite file under `runtime/`. On managed cloud hosts, local files may be ephemeral; this bundle does **not** write events to Snowflake.
 - Durable, shared alert history needs a code change adding a Snowflake-backed event-store adapter and secure role/secrets configuration. Never put Snowflake credentials in GitHub.
+

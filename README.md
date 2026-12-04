@@ -1,10 +1,10 @@
 # Aerial Sentinel — Streamlit Community Cloud
 
-Public Streamlit dashboard for bird/drone object detection, camera input, MQTT telemetry, and operator alerts. It also shows classifier scores when a separate classifier checkpoint is available.
+Public Streamlit dashboard for bird/drone image classification, YOLO object detection, camera input, MQTT telemetry, and operator alerts.
 
 ## Contents and visibility
 
-This deployment bundle includes the application source, a YOLO checkpoint (`best.pt`), and evaluation reports. It currently does not include the separate classifier checkpoint referenced by `selected_model.json`; the dashboard detects this and runs YOLO so image and camera analysis still return detections and alerts. Raw datasets and training runs are excluded. Streamlit Community Cloud needs this source repository on GitHub; this deployment is intended to use a public repository and public app URL.
+This deployment bundle includes the application source and the selected ResNet50 and YOLO checkpoints. Raw datasets and training runs are excluded. Streamlit Community Cloud needs this source repository on GitHub; this deployment is intended to use a public repository and public app URL.
 
 See [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) for detailed GitHub and Streamlit Community Cloud steps, plus the optional Streamlit-in-Snowflake path. `snowflake.yml.example` is a configuration template that must be edited for the Snowflake account. The app does not yet persist events into Snowflake.
 
@@ -29,3 +29,20 @@ python -m streamlit run app.py
 The hosted server cannot see a USB camera attached to your computer. Use browser camera capture or a camera stream reachable from the cloud host. MQTT devices need a broker reachable from the public internet with TLS configured. Do not commit broker passwords or API keys. The included SQLite event store is local to one app host; Community Cloud restarts can discard local state, so use an external database if alert history must persist.
 
 Images uploaded to the public app are sent to the cloud host for inference. Do not upload images that contain sensitive information.
+
+### Configure an MQTT broker on Streamlit Community Cloud
+
+In the app's **Manage app → Settings → Secrets**, add the broker settings below, replacing the example values. Then open **Sensors & IoT** and click **Connect using saved MQTT settings**. Credentials stay in Streamlit's server-side secrets and are not placed in the GitHub repository or browser form.
+
+```toml
+[mqtt]
+host = "mqtt.example.net"
+port = 8883
+topic = "aerial/+/telemetry"
+username = "your-device-user"
+password = "your-broker-password"
+tls = true
+```
+
+For local development, the same table can go in `.streamlit/secrets.toml`; that path is ignored by Git. Use a broker that the cloud host can reach over the public internet. The simulator remains available when no broker is configured.
+
