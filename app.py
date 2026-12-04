@@ -372,6 +372,7 @@ def run_image_inference(
     detector_threshold: float,
     live_monitor: bool = False,
     smoothing_window: int = 3,
+    review_threshold: float = 0.75,
 ) -> None:
     checkpoint = classifier_path()
     if checkpoint is None:
@@ -416,8 +417,16 @@ def run_image_inference(
 
     predicted = max(scores, key=scores.get)
     confidence = scores[predicted]
+    needs_review = confidence < review_threshold
+    display_label = "Needs review" if needs_review else predicted
+    display_detail = (
+        f"Leans {predicted} · {confidence:.1%} model score"
+        if needs_review
+        else f"{confidence:.1%} model score"
+    )
     st.session_state.last_prediction = {
-        "label": predicted,
+        "label": display_label,
+        "model_label": predicted,
         "score": confidence,
         "source": source,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -436,7 +445,7 @@ def run_image_inference(
         warning = vision_alert(predicted, confidence, alert_threshold, source)
     if warning:
         append_alert(warning)
-    elif confidence < alert_threshold:
+    elif needs_review:
         append_alert(
             {
                 "created_at": utc_now(),
@@ -445,12 +454,12 @@ def run_image_inference(
                 "source": source,
                 "label": predicted,
                 "score": confidence,
-                "message": f"Low-confidence {predicted.lower()} result ({confidence:.1%}); review the image manually.",
+                "message": f"Needs review: model leans {predicted.lower()} ({confidence:.1%}); check the image manually.",
             }
         )
 
     prediction_col, scores_col, details_col = st.columns([1.05, 1.05, 0.9])
-    prediction_col.metric("Classification", predicted, f"{confidence:.1%} model score")
+    prediction_col.metric("Classification", display_label, display_detail)
     scores_col.markdown("**Class scores**")
     for label, score in scores.items():
         scores_col.write(f"{label} · {score:.1%}")
@@ -484,8 +493,8 @@ def run_image_inference(
                 st.caption("No obvious exposure or contrast issue detected by the basic capture check.")
         if not confirmed_drone:
             st.info("Drone signal is not confirmed yet; confirmation requires Drone as the top class in 2 of 3 frames.")
-    if confidence < alert_threshold:
-        st.warning("Low model score: review this image before acting on it.")
+    if needs_review:
+        st.warning(f"Needs review: the model leans {predicted} ({confidence:.1%}). Verify the image manually.")
     elif predicted.casefold() == "drone":
         st.warning("Drone alert raised. Confirm the image and local conditions with an operator.")
     st.caption("Scores are model outputs, not calibrated probabilities or a guarantee of correctness.")
@@ -517,6 +526,14 @@ with st.sidebar:
         value=0.80,
         step=0.01,
         help="Drone-like predictions above this model score appear in the alert feed. This is not a calibrated probability.",
+    )
+    review_threshold = st.slider(
+        "Minimum score for a clear label",
+        min_value=0.50,
+        max_value=0.99,
+        value=0.75,
+        step=0.01,
+        help="Below this model score, the dashboard shows Needs review and the class it leans toward. Scores are not calibrated probabilities.",
     )
     detector_threshold = st.slider(
         "YOLO confidence threshold",
@@ -588,7 +605,10 @@ if page == "Overview":
         cols = st.columns(4)
         prediction_detail = latest.get("detail")
         if prediction_detail is None:
-            prediction_detail = f"{latest['score']:.1%} model score"
+            if latest["label"] == "Needs review":
+                prediction_detail = f"Leans {latest.get('model_label', 'unknown')} · {latest['score']:.1%} model score"
+            else:
+                prediction_detail = f"{latest['score']:.1%} model score"
         cols[0].metric("Prediction", latest["label"], prediction_detail)
         cols[1].metric("Source", latest["source"])
         cols[2].metric("Inference", f"{latest['elapsed_ms']:.0f} ms")
@@ -631,7 +651,7 @@ elif page == "Analyze image":
         try:
             image = ImageOps.exif_transpose(Image.open(upload)).convert("RGB")
             st.image(image, caption="Input image", use_container_width=True)
-            run_image_inference(image, "Image upload", alert_threshold, use_detector, detector_threshold)
+            run_image_inference(image, "Image upload", alert_threshold, use_detector, detector_threshold, review_threshold=review_threshold)
         except Exception as error:
             st.error(f"Could not read this image: {error}")
 
@@ -646,7 +666,7 @@ elif page == "Live camera":
         if capture is not None:
             image = ImageOps.exif_transpose(Image.open(capture)).convert("RGB")
             st.image(image, caption="Browser camera frame", use_container_width=True)
-            run_image_inference(image, "Browser camera", alert_threshold, run_detector=False, detector_threshold=detector_threshold)
+            run_image_inference(image, "Browser camera", alert_threshold, run_detector=False, detector_threshold=detector_threshold, review_threshold=review_threshold)
     else:
         st.write("Enter a host camera index (for example `0`) or an OpenCV-readable RTSP/HTTP stream URL.")
         endpoint = st.text_input(
@@ -708,6 +728,7 @@ elif page == "Live camera":
                 detector_threshold,
                 live_monitor=True,
                 smoothing_window=smoothing_window,
+                review_threshold=review_threshold,
             )
 
         live_camera_panel()
