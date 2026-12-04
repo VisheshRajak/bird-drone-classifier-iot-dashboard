@@ -101,6 +101,8 @@ tls = true
 
 Then open **Sensors & IoT** and click **Connect using saved MQTT settings**. Confirm the broker allows connections from Streamlit Community Cloud. For local development, `.streamlit/secrets.toml` is Git-ignored. The simulator demonstrates alert behavior without connecting to real hardware.
 
+The repository's root `packages.txt` includes `libgl1`, which OpenCV needs for YOLO imports on the Linux host. Updating this file triggers Community Cloud to install the system dependency during redeployment.
+
 ## 3. Optional: deploy as Streamlit in Snowflake
 
 The Snowflake link opens your account. Use **Snowsight → Projects → Streamlit** or Snowflake CLI for this separate hosting route. Snowflake hosting does not make this a Snowflake telemetry database integration: the app still writes alert history to local SQLite. Snowflake app visibility is controlled by Snowflake roles, rather than by an anonymous public `streamlit.app` URL.
