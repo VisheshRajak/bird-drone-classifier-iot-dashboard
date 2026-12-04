@@ -101,7 +101,7 @@ tls = true
 
 Then open **Sensors & IoT** and click **Connect using saved MQTT settings**. Confirm the broker allows connections from Streamlit Community Cloud. For local development, `.streamlit/secrets.toml` is Git-ignored. The simulator demonstrates alert behavior without connecting to real hardware.
 
-The repository's root `packages.txt` includes `libgl1`, which OpenCV needs for YOLO imports on the Linux host. Updating this file triggers Community Cloud to install the system dependency during redeployment.
+The repository's root `packages.txt` includes `libgl1` and `libglib2.0-0`, which OpenCV needs for YOLO imports on the Linux host. Updating this file triggers Community Cloud to install these system dependencies during redeployment.
 
 ## 3. Optional: deploy as Streamlit in Snowflake
 

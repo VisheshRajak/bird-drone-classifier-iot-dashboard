@@ -46,5 +46,5 @@ tls = true
 
 For local development, the same table can go in `.streamlit/secrets.toml`; that path is ignored by Git. Use a broker that the cloud host can reach over the public internet. The simulator remains available when no broker is configured.
 
-The root `packages.txt` installs the Linux `libgl1` system dependency required by OpenCV/YOLO on Streamlit Community Cloud.
+The root `packages.txt` installs the Linux `libgl1` and `libglib2.0-0` system dependencies required by OpenCV/YOLO on Streamlit Community Cloud.
 
