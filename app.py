@@ -25,6 +25,7 @@ from bird_drone.devices.camera import CameraStream
 from bird_drone.devices.mqtt import MqttTelemetrySubscriber, parse_telemetry
 from bird_drone.event_store import EventStore
 from bird_drone.inference import load_classifier, predict_image
+from bird_drone.live_monitor import analyze_frame_quality, smooth_class_scores, update_drone_votes
 
 EVENT_STORE = EventStore(ROOT / "runtime" / "aerial_sentinel_events.sqlite3")
 
@@ -69,6 +70,9 @@ def init_session_state() -> None:
         "mqtt_subscriber": None,
         "camera_stream": None,
         "camera_active": False,
+        "live_score_history": [],
+        "live_class_history": [],
+        "live_brightness_history": [],
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -366,6 +370,8 @@ def run_image_inference(
     alert_threshold: float,
     run_detector: bool,
     detector_threshold: float,
+    live_monitor: bool = False,
+    smoothing_window: int = 3,
 ) -> None:
     checkpoint = classifier_path()
     if checkpoint is None:
@@ -377,12 +383,37 @@ def run_image_inference(
             str(checkpoint), checkpoint.stat().st_mtime_ns
         )
         started = time.perf_counter()
-        scores = predict_image(model, metadata, transform, device, image)
+        raw_scores = predict_image(model, metadata, transform, device, image)
     except Exception as error:
         st.warning(f"Classifier could not run ({error}); trying the YOLO detector instead.")
         record_detector_summary(run_detector_inference(image, source, detector_threshold), source)
         return
     elapsed_ms = (time.perf_counter() - started) * 1000
+    raw_predicted = max(raw_scores, key=raw_scores.get)
+    raw_confidence = raw_scores[raw_predicted]
+    quality = None
+    confirmed_drone = False
+    drone_votes = 0
+    vote_count = 0
+    scores = raw_scores
+    if live_monitor:
+        frames, scores = smooth_class_scores(
+            st.session_state.live_score_history, raw_scores, smoothing_window
+        )
+        st.session_state.live_score_history = frames
+        votes, drone_votes = update_drone_votes(
+            st.session_state.live_class_history, raw_predicted
+        )
+        st.session_state.live_class_history = votes
+        vote_count = len(votes)
+        confirmed_drone = vote_count >= 3 and drone_votes >= 2
+        quality = analyze_frame_quality(image)
+        brightness_history = st.session_state.live_brightness_history
+        if brightness_history and abs(quality["brightness"] - brightness_history[-1]) >= 45:
+            quality["flags"].append("rapid lighting change")
+        brightness_history.append(quality["brightness"])
+        st.session_state.live_brightness_history = brightness_history[-5:]
+
     predicted = max(scores, key=scores.get)
     confidence = scores[predicted]
     st.session_state.last_prediction = {
@@ -391,9 +422,18 @@ def run_image_inference(
         "source": source,
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "elapsed_ms": elapsed_ms,
+        "raw_label": raw_predicted,
+        "raw_score": raw_confidence,
+        "live_confirmed": confirmed_drone,
     }
 
-    warning = vision_alert(predicted, confidence, alert_threshold, source)
+    warning = None
+    if live_monitor:
+        drone_score = scores.get("Drone", 0.0)
+        if confirmed_drone and drone_score >= alert_threshold:
+            warning = vision_alert("Drone", drone_score, alert_threshold, source)
+    else:
+        warning = vision_alert(predicted, confidence, alert_threshold, source)
     if warning:
         append_alert(warning)
     elif confidence < alert_threshold:
@@ -417,6 +457,33 @@ def run_image_inference(
         scores_col.progress(max(0.0, min(float(score), 1.0)))
     details_col.metric("Inference time", f"{elapsed_ms:.0f} ms")
     details_col.metric("Device", str(device).upper())
+    if live_monitor:
+        details_col.metric("Drone votes", f"{drone_votes}/{vote_count}", "2 of 3 frames to confirm")
+        st.caption(
+            f"Current frame: {raw_predicted} · {raw_confidence:.1%} raw score. "
+            f"Displayed scores average the last {len(st.session_state.live_score_history)} frame(s)."
+        )
+        if quality:
+            quality_cols = st.columns(3)
+            quality_cols[0].metric("Frame size", f"{quality['width']} × {quality['height']}")
+            quality_cols[1].metric("Brightness", f"{quality['brightness']:.0f}/255")
+            quality_cols[2].metric("Contrast", f"{quality['contrast']:.0f}")
+            if quality["flags"]:
+                quality_text = ", ".join(dict.fromkeys(quality["flags"]))
+                st.warning(f"Capture check: {quality_text}. Treat this frame’s model score cautiously.")
+                append_alert(
+                    {
+                        "severity": "info",
+                        "category": "camera_quality",
+                        "source": source,
+                        "field": "capture_quality",
+                        "message": f"Camera capture may be difficult to classify: {quality_text}.",
+                    }
+                )
+            else:
+                st.caption("No obvious exposure or contrast issue detected by the basic capture check.")
+        if not confirmed_drone:
+            st.info("Drone signal is not confirmed yet; confirmation requires Drone as the top class in 2 of 3 frames.")
     if confidence < alert_threshold:
         st.warning("Low model score: review this image before acting on it.")
     elif predicted.casefold() == "drone":
@@ -482,6 +549,9 @@ with st.sidebar:
         st.session_state.camera_stream.disconnect()
         st.session_state.camera_stream = None
         st.session_state.camera_active = False
+        st.session_state.live_score_history = []
+        st.session_state.live_class_history = []
+        st.session_state.live_brightness_history = []
     st.divider()
     st.caption("Research prototype · Keep an operator in the loop.")
 
@@ -592,6 +662,9 @@ elif page == "Live camera":
                     st.session_state.camera_stream = CameraStream()
                 st.session_state.camera_stream.connect(endpoint)
                 st.session_state.camera_active = True
+                st.session_state.live_score_history = []
+                st.session_state.live_class_history = []
+                st.session_state.live_brightness_history = []
                 st.success("Camera connected.")
             except Exception as error:
                 st.session_state.camera_active = False
@@ -600,8 +673,18 @@ elif page == "Live camera":
             if st.session_state.camera_stream is not None:
                 st.session_state.camera_stream.disconnect()
             st.session_state.camera_active = False
+            st.session_state.live_score_history = []
+            st.session_state.live_class_history = []
+            st.session_state.live_brightness_history = []
             st.rerun()
         run_live_detector = detector_col.checkbox("Run YOLO on live frames", value=False)
+        smoothing_window = st.select_slider(
+            "Score smoothing",
+            options=[1, 3, 5],
+            value=3,
+            format_func=lambda count: f"{count} frame" if count == 1 else f"{count} frames",
+            help="Averages class scores over recent frames to reduce brief flicker. It can add a few seconds of response delay.",
+        )
 
         @st.fragment(run_every="2s")
         def live_camera_panel() -> None:
@@ -611,10 +694,21 @@ elif page == "Live camera":
                 return
             frame = active_stream.read()
             if frame is None:
-                st.warning("The stream is connected but no frame arrived. Check the camera and stream URL.")
+                st.session_state.live_score_history = []
+                st.session_state.live_class_history = []
+                st.session_state.live_brightness_history = []
+                st.warning("No frame arrived. Recent scores were cleared so a camera pause cannot carry over an old drone signal.")
                 return
             st.image(frame, caption=f"Live frame · {active_stream.endpoint_label}", use_container_width=True)
-            run_image_inference(frame, active_stream.endpoint_label, alert_threshold, run_live_detector, detector_threshold)
+            run_image_inference(
+                frame,
+                active_stream.endpoint_label,
+                alert_threshold,
+                run_live_detector,
+                detector_threshold,
+                live_monitor=True,
+                smoothing_window=smoothing_window,
+            )
 
         live_camera_panel()
 

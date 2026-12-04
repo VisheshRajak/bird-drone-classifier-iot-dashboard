@@ -82,7 +82,7 @@ git push
 7. When it opens, verify **Overview** says the classifier is ready. Then:
    - **Analyze image:** upload a JPG/PNG and review its Bird/Drone score; YOLO can add detection boxes.
    - **Sensors & IoT:** select **Inject sample sensor message** to demonstrate an alert, or enter a real MQTT host, port, topic, and credentials in the form.
-   - **Live camera:** browser snapshots use a camera available to that visitor's browser and require the visitor to allow camera access. A USB camera attached to your PC is not visible to the hosted server. A network camera must be reachable from the cloud host.
+   - **Live camera:** browser snapshots use a camera available to that visitor's browser and require the visitor to allow camera access. A USB camera attached to your PC is not visible to the hosted server. A network camera must be reachable from the cloud host. Host camera streams are sampled about every two seconds; score smoothing and a 2-of-3 frame alert check reduce brief flicker. Capture-quality flags ask an operator to review lighting, contrast, and resolution.
 8. A public repository normally produces a public app. Uploaded images are sent to the hosting server for inference; tell app users not to upload sensitive images. MQTT needs an internet-reachable broker with suitable TLS and network configuration.
 
 ### Configure a real MQTT broker securely
